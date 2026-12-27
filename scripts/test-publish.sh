@@ -14,6 +14,7 @@ trap 'rm -rf "$T"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 # The trailer cases below need the variable truly unset, whatever the caller exported.
 unset PUBLISH_TRAILER
+unset RUNE_RELEASE_WITHOUT_WINDOWS
 
 GHR=arcanumruna/homebrew-tap
 TRAILER_LINE="Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
@@ -42,6 +43,7 @@ rd() { cat "$FAKE_DIR/$1" 2>/dev/null || echo "$2"; }
 dist=$(cat "$FAKE_DIR/dist")
 case "$1 $2" in
   "release view")
+    if [ "$3" = "$(rd oldtag none)" ]; then cat "$FAKE_DIR/old.json"; exit 0; fi
     st=$(rd state absent)
     case $st in
       absent) echo "release not found" >&2; exit 1 ;;
@@ -214,6 +216,7 @@ setup() {
     arcanum) CLI=arcanum VER=0.2.0 ASSETS=$ARC_ASSETS ;;
     rune) CLI=rune VER=0.1.7 ASSETS=$RUNE_ASSETS ;;
     rune-x86only) CLI=rune VER=0.1.7 ASSETS=$RUNE_X86_ASSETS ;;
+    rune-nowin) CLI=rune VER=0.1.7 ASSETS=${RUNE_ASSETS% rune-0.1.7-windows-amd64.zip} ;;
   esac
   TAG=$CLI-v$VER
   mk_tap
@@ -624,6 +627,91 @@ setup rerender_absent arcanum
 run_pub rerender arcanum 0.2.0 dist
 expect_refusal "release arcanum-v0.2.0 does not exist"
 expect_log "$(LOG_VIEW)"
+end_case
+
+# ------------------------------------------------------------------ publish: rune without Windows
+
+# seed_old_scoop [<digest>]: the tap at rune 0.1.6 with its manifest, and that release published on the fake.
+seed_old_scoop() {
+  local h; h=$(printf '%064d' 6)
+  mkdir -p "$C/tap/bucket"
+  printf '{"version":"0.1.6","architecture":{"64bit":{"url":"https://github.com/%s/releases/download/rune-v0.1.6/rune-0.1.6-windows-amd64.zip","hash":"%s"}}}\n' "$GHR" "$h" >"$C/tap/bucket/rune.json"
+  tap_commit "rune 0.1.6"
+  echo rune-v0.1.6 >"$C/fake/oldtag"
+  printf '{"tagName":"rune-v0.1.6","isDraft":false,"assets":[{"name":"rune-0.1.6-windows-amd64.zip","digest":"sha256:%s"}]}\n' "${1:-$h}" >"$C/fake/old.json"
+  printf 'x\n\nNo Windows build in this release: y\n' >"$C/notes.md"
+}
+
+# run_nowin <switch> <publish.sh args...>: run_pub with the switch and the notes file.
+run_nowin() {
+  local v=$1
+  shift
+  RUNE_RELEASE_WITHOUT_WINDOWS=$v PUBLISH_NOTES_FILE="$C/notes.md" run_pub "$@"
+}
+
+setup publish_no_windows rune-nowin
+seed_old_scoop
+origin_show bucket/rune.json >"$C/before.json"
+run_nowin 0.1.7 publish rune 0.1.7 dist
+expect_ok
+origin_show bucket/rune.json >"$C/after.json" 2>/dev/null || true
+cmp -s "$C/before.json" "$C/after.json" || bad "bucket/rune.json changed"
+RUNE_RELEASE_WITHOUT_WINDOWS=0.1.7 bash "$PUB" render formula rune 0.1.7 "$C/dist/SHA256SUMS" >"$C/exp.rb"
+origin_show Formula/rune.rb >"$C/act.rb"
+diff_files Formula/rune.rb "$C/exp.rb" "$C/act.rb"
+grep -q 'WITHOUT a Windows build' "$C/out" || bad "no warning on stdout"
+[ "$(tail -n 1 "$C/fake/log")" = "$(LOG_EDIT)" ] || bad "release edit not last"
+tap_at_origin
+end_case
+
+setup publish_no_windows_unset rune-nowin
+seed_old_scoop
+run_pub publish rune 0.1.7 dist
+expect_refusal "missing rune-0.1.7-windows-amd64.zip"
+expect_no_gh
+end_case
+
+setup publish_no_windows_wrong_version rune-nowin
+seed_old_scoop
+run_nowin 0.1.6 publish rune 0.1.7 dist
+expect_refusal "RUNE_RELEASE_WITHOUT_WINDOWS is 0.1.6, not 0.1.7"
+expect_no_gh
+end_case
+
+setup publish_no_windows_with_zip rune
+seed_old_scoop
+run_nowin 0.1.7 publish rune 0.1.7 dist
+expect_refusal "the dist has a Windows zip but RUNE_RELEASE_WITHOUT_WINDOWS is set"
+expect_no_gh
+end_case
+
+setup publish_no_windows_arcanum arcanum
+seed_old_scoop
+run_nowin 0.2.0 publish arcanum 0.2.0 dist
+expect_refusal "RUNE_RELEASE_WITHOUT_WINDOWS is only for rune"
+expect_no_gh
+end_case
+
+setup publish_no_windows_dead_link rune-nowin
+seed_old_scoop 00
+before=$(git -C "$C/origin.git" rev-parse main)
+run_nowin 0.1.7 publish rune 0.1.7 dist
+expect_refusal "rune-v0.1.6 does not hold the rune-0.1.6-windows-amd64.zip that bucket/rune.json names"
+[ "$(git -C "$C/origin.git" rev-parse main)" = "$before" ] || bad "origin main moved"
+end_case
+
+setup publish_no_windows_silent_notes rune-nowin
+seed_old_scoop
+RUNE_RELEASE_WITHOUT_WINDOWS=0.1.7 run_pub publish rune 0.1.7 dist
+expect_refusal "the notes must say: No Windows build in this release"
+end_case
+
+setup publish_next_release_restores_scoop rune
+seed_old_scoop
+run_pub publish rune 0.1.7 dist
+expect_ok
+check_pushed_render
+tap_at_origin
 end_case
 
 # ------------------------------------------------------------------ commit trailer (PUBLISH_TRAILER)
