@@ -706,6 +706,39 @@ RUNE_RELEASE_WITHOUT_WINDOWS=0.1.7 run_pub publish rune 0.1.7 dist
 expect_refusal "the notes must say: No Windows build in this release"
 end_case
 
+# Regression: the manifest may name either owner of the tap, whatever TAP the script publishes to.
+setup publish_no_windows_moved_owner_Regression rune-nowin
+GHR=arcanum-realms/homebrew-tap seed_old_scoop
+origin_show bucket/rune.json >"$C/before.json"
+run_nowin 0.1.7 publish rune 0.1.7 dist
+expect_ok
+origin_show bucket/rune.json >"$C/after.json" 2>/dev/null || true
+cmp -s "$C/before.json" "$C/after.json" || bad "bucket/rune.json changed"
+end_case
+
+setup publish_no_windows_resume_draft rune-nowin
+seed_old_scoop
+mk_fake draft none normal
+origin_show bucket/rune.json >"$C/before.json"
+run_nowin 0.1.7 publish rune 0.1.7 dist
+expect_ok
+[ "$(grep -c '^release create ' "$C/fake/log" || true)" = 0 ] || bad "release create called"
+origin_show bucket/rune.json >"$C/after.json" 2>/dev/null || true
+cmp -s "$C/before.json" "$C/after.json" || bad "bucket/rune.json changed"
+end_case
+
+setup rerender_no_windows rune-nowin
+seed_old_scoop
+mk_fake published none normal
+origin_show bucket/rune.json >"$C/before.json"
+run_nowin 0.1.7 rerender rune 0.1.7 dist
+expect_ok
+origin_show bucket/rune.json >"$C/after.json" 2>/dev/null || true
+cmp -s "$C/before.json" "$C/after.json" || bad "bucket/rune.json changed"
+[ "$(origin_subject)" = "rune 0.1.7: formula update" ] || bad "origin commit subject"
+tap_at_origin
+end_case
+
 setup publish_next_release_restores_scoop rune
 seed_old_scoop
 run_pub publish rune 0.1.7 dist

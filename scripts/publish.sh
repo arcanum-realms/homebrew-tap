@@ -405,8 +405,8 @@ check_scoop_kept() {
   want=$(python3 -I -c '
 import json, re, sys
 b = json.load(open(sys.argv[1]))["architecture"]["64bit"]
-m = re.fullmatch(re.escape(sys.argv[2]) + r"/releases/download/(rune-v[0-9.]+)/(rune-[0-9.]+-windows-amd64[.]zip)", b["url"])
-print(m.group(1), m.group(2), b["hash"])' "$TMP/scoop.json" "$HOMEPAGE" 2>/dev/null) || die "cannot read bucket/rune.json"
+m = re.fullmatch(r"https://github[.]com/(?:arcanumruna|arcanum-realms)/homebrew-tap/releases/download/(rune-v[0-9.]+)/(rune-[0-9.]+-windows-amd64[.]zip)", b["url"])
+print(m.group(1), m.group(2), b["hash"])' "$TMP/scoop.json" 2>/dev/null) || die "cannot read bucket/rune.json"
   set -- $want
   view_release "$1"
   [ "$REL_STATE" = published ] || die "bucket/rune.json points at $1, which is not published"
