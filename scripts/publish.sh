@@ -8,6 +8,8 @@
 #   publish.sh rerender <arcanum|rune> <version> <dist-dir>
 #
 # Exit 0 on success; 1 on a refusal, with exactly one stderr line "publish: <reason>".
+# RUNE_RELEASE_WITHOUT_WINDOWS=<version>: publish exactly this rune version without a Windows zip. bucket/rune.json is then
+# neither rendered nor removed: it keeps pointing at the last release that has one.
 # bash 3.2 compatible (macOS).
 set -euo pipefail
 
@@ -21,6 +23,7 @@ NOTES_FILE=${PUBLISH_NOTES_FILE:-}
 # PUBLISH_TRAILER: unset keeps this default; set but empty writes no trailer; else that line.
 TRAILER=${PUBLISH_TRAILER-"Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"}
 ALLOWLIST_PATH=audit_exceptions/mismatched_binary_allowlist.json
+NO_WINDOWS=${RUNE_RELEASE_WITHOUT_WINDOWS:-}
 
 die() {
   echo "publish: $1" >&2
@@ -41,6 +44,12 @@ check_cli() {
 
 check_version() {
   [[ $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "version must be x.y.z"
+}
+
+check_no_windows() { # <cli> <version>
+  [ -n "$NO_WINDOWS" ] || return 0
+  [ "$1" = rune ] || die "RUNE_RELEASE_WITHOUT_WINDOWS is only for rune"
+  [ "$NO_WINDOWS" = "$2" ] || die "RUNE_RELEASE_WITHOUT_WINDOWS is $NO_WINDOWS, not $2"
 }
 
 # sha_of <sums> <asset>: the hash listed for an asset, empty when absent.
@@ -67,7 +76,11 @@ require_assets() {
       for p in darwin-amd64 linux-amd64 linux-arm64; do
         need_asset "$sums" "$cli-$ver-$p.tar.gz"
       done
-      need_asset "$sums" "$cli-$ver-windows-amd64.zip"
+      if [ -n "$NO_WINDOWS" ]; then
+        [ -z "$(sha_of "$sums" "$cli-$ver-windows-amd64.zip")" ] || die "the dist has a Windows zip but RUNE_RELEASE_WITHOUT_WINDOWS is set"
+      else
+        need_asset "$sums" "$cli-$ver-windows-amd64.zip"
+      fi
       ;;
   esac
 }
@@ -230,10 +243,14 @@ cmd_render() {
   local kind=$2 cli=$3 ver=$4 sums=$5
   check_cli "$cli"
   check_version "$ver"
+  check_no_windows "$cli" "$ver"
   require_assets "$cli" "$ver" "$sums"
   case $kind in
     formula) render_formula "$cli" "$ver" "$sums" ;;
-    scoop) render_scoop "$cli" "$ver" "$sums" ;;
+    scoop)
+      [ -z "$NO_WINDOWS" ] || die "no Windows zip: bucket/rune.json is kept"
+      render_scoop "$cli" "$ver" "$sums"
+      ;;
     allowlist) render_allowlist "$cli" "$ver" "$sums" ;;
     *) die "unknown render kind $kind" ;;
   esac
@@ -244,8 +261,10 @@ render_all() {
   local cli=$1 ver=$2 sums=$3 out=$4
   mkdir -p "$out/Formula"
   render_formula "$cli" "$ver" "$sums" >"$out/Formula/$cli.rb"
-  mkdir -p "$out/bucket"
-  render_scoop "$cli" "$ver" "$sums" >"$out/bucket/$cli.json"
+  if [ -z "$NO_WINDOWS" ]; then
+    mkdir -p "$out/bucket"
+    render_scoop "$cli" "$ver" "$sums" >"$out/bucket/$cli.json"
+  fi
   if [ "$cli" = rune ]; then
     local al
     al=$(render_allowlist "$cli" "$ver" "$sums")
@@ -259,6 +278,8 @@ render_all() {
 managed_paths() {
   if [ "$1" = arcanum ]; then
     echo "Formula/arcanum.rb bucket/arcanum.json"
+  elif [ -n "$NO_WINDOWS" ]; then
+    echo "Formula/rune.rb $ALLOWLIST_PATH"
   else
     echo "Formula/rune.rb bucket/rune.json $ALLOWLIST_PATH"
   fi
@@ -377,6 +398,24 @@ check_tap() {
   done
 }
 
+# check_scoop_kept: the manifest that stays must point at a zip that a published release really holds.
+check_scoop_kept() {
+  local want
+  tap_git show HEAD:bucket/rune.json >"$TMP/scoop.json" 2>/dev/null || die "bucket/rune.json is missing"
+  want=$(python3 -I -c '
+import json, re, sys
+b = json.load(open(sys.argv[1]))["architecture"]["64bit"]
+m = re.fullmatch(r"https://github[.]com/(?:arcanumruna|arcanum-realms)/homebrew-tap/releases/download/(rune-v[0-9.]+)/(rune-[0-9.]+-windows-amd64[.]zip)", b["url"])
+print(m.group(1), m.group(2), b["hash"])' "$TMP/scoop.json" 2>/dev/null) || die "cannot read bucket/rune.json"
+  set -- $want
+  view_release "$1"
+  [ "$REL_STATE" = published ] || die "bucket/rune.json points at $1, which is not published"
+  printf '%s' "$REL_JSON" | python3 -I -c '
+import json, sys
+sys.exit(0 if any(a["name"] == sys.argv[1] and a.get("digest") == "sha256:" + sys.argv[2] for a in json.load(sys.stdin)["assets"]) else 1)' "$2" "$3" ||
+    die "$1 does not hold the $2 that bucket/rune.json names"
+}
+
 # render_matches_head <render-dir> <cli>: do the managed paths at HEAD equal the render?
 render_matches_head() {
   local rd=$1 cli=$2 p
@@ -430,6 +469,7 @@ cmd_publish() {
   local cli=$2 ver=$3 dist=$4
   check_cli "$cli"
   check_version "$ver"
+  check_no_windows "$cli" "$ver"
   check_dist "$dist" "$cli" "$ver"
   local notes=(--notes "$cli $ver")
   if [ -n "$NOTES_FILE" ]; then
@@ -437,6 +477,11 @@ cmd_publish() {
     notes=(--notes-file "$NOTES_FILE")
   fi
   check_tap
+  [ -z "$NO_WINDOWS" ] || check_scoop_kept
+  if [ -n "$NO_WINDOWS" ]; then
+    { [ -n "$NOTES_FILE" ] && grep -q '^No Windows build in this release' "$NOTES_FILE"; } || die "the notes must say: No Windows build in this release"
+    echo "publish: WARNING: rune $ver WITHOUT a Windows build; bucket/rune.json is kept"
+  fi
   local tag="$cli-v$ver" rc f
   view_release "$tag"
   case $REL_STATE in
@@ -476,8 +521,10 @@ cmd_rerender() {
   local cli=$2 ver=$3 dist=$4
   check_cli "$cli"
   check_version "$ver"
+  check_no_windows "$cli" "$ver"
   check_dist "$dist" "$cli" "$ver"
   check_tap
+  [ -z "$NO_WINDOWS" ] || check_scoop_kept
   local tag="$cli-v$ver"
   view_release "$tag"
   case $REL_STATE in

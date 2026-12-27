@@ -6,7 +6,7 @@ release assets of this repository.
 | Tool | What it is | Platforms |
 |---|---|---|
 | `arcanum` | Platform CLI for Arcanum: auth, projects, config and services | macOS, Linux, Windows (Scoop) |
-| `rune` | Command-line client for Rune: QL console, schemas, catalog and security | macOS, Linux, Windows (Scoop) |
+| `rune` | Command-line client for Rune: QL console, schemas, catalog and security | macOS, Linux, Windows (Scoop; stays at 0.1.12, which cannot connect to Rune 0.6 or newer) |
 
 ## Install (macOS and Linux)
 
@@ -58,6 +58,10 @@ shasum -a 256 -c --ignore-missing SHA256SUMS
 then commits and pushes them. `scripts/publish.sh rerender <arcanum|rune> <version> <dist-dir>` regenerates
 the files of an already published release without touching it. A published release is never overwritten.
 `scripts/test-publish.sh` runs the tests (no network).
+
+`RUNE_RELEASE_WITHOUT_WINDOWS=<version>` publishes exactly that `rune` version without a Windows zip: the release notes
+must say `No Windows build in this release`, and `bucket/rune.json` is kept, after a check that the published release it
+points at still holds its zip.
 
 CI publishing: the CLI release pipelines (Woodpecker) clone this repository and run
 `scripts/ci-publish.sh <arcanum|rune> <version> <dist-dir>` with the release token (Woodpecker global secret `release_token`, contents write on this repo) in `GH_TOKEN`. It installs a pinned
