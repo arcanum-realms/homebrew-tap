@@ -54,12 +54,19 @@ Every release (`arcanum-v<version>`, `arcanum-mcp-v<version>`, `rune-v<version>`
 shasum -a 256 -c --ignore-missing SHA256SUMS
 ```
 
+## Licence
+
+`arcanum` and `arcanum-mcp` are under the Arcanum Realms Community License v2.0; their archives hold it as `LICENSE`,
+from the first release that ships it.
+
 ## Maintainers
 
 `scripts/publish.sh publish <arcanum|arcanum-mcp|rune> <version> <dist-dir>` turns a directory of release archives plus
 `SHA256SUMS` into a GitHub Release of this repository and regenerates the formula (and the Scoop manifest),
 then commits and pushes them. `scripts/publish.sh rerender <arcanum|arcanum-mcp|rune> <version> <dist-dir>` regenerates
 the files of an already published release without touching it. A published release is never overwritten.
+The `arcanum` and `arcanum-mcp` formulas say `license :cannot_represent` when the release's linux-amd64 archive holds
+`LICENSE`.
 `scripts/test-publish.sh` runs the tests (no network).
 
 `RUNE_RELEASE_WITHOUT_WINDOWS=<version>` publishes exactly that `rune` version without a Windows zip: the release notes

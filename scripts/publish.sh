@@ -10,6 +10,8 @@
 # Exit 0 on success; 1 on a refusal, with exactly one stderr line "publish: <reason>".
 # RUNE_RELEASE_WITHOUT_WINDOWS=<version>: publish exactly this rune version without a Windows zip. bucket/rune.json is then
 # neither rendered nor removed: it keeps pointing at the last release that has one.
+# The arcanum and arcanum-mcp formulas name a licence only when the release ships one: the linux-amd64 archive beside
+# SHA256SUMS holds LICENSE. Releases from before the licence render as they did.
 # bash 3.2 compatible (macOS).
 set -euo pipefail
 
@@ -85,6 +87,11 @@ require_assets() {
   esac
 }
 
+# ships_licence <archive>: does it exist and hold LICENSE? grep reads the whole list, so tar never gets a broken pipe.
+ships_licence() {
+  [ -f "$1" ] && tar -tzf "$1" 2>/dev/null | grep -x LICENSE >/dev/null
+}
+
 # ---------------------------------------------------------------- rendering
 
 render_formula() {
@@ -116,7 +123,7 @@ class $cls < Formula
   homepage "$HOMEPAGE"
   version "$ver"
 EOF
-  if [ "$cli" = rune ]; then
+  if [ "$cli" = rune ] || ships_licence "$(dirname "$sums")/$cli-$ver-linux-amd64.tar.gz"; then
     echo '  license :cannot_represent'
   fi
   echo

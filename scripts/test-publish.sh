@@ -661,6 +661,66 @@ expect_refusal "release arcanum-v0.2.0 does not exist"
 expect_log "$(LOG_VIEW)"
 end_case
 
+# ------------------------------------------------------------------ licence line
+
+# mk_archives <member...>: replace the dist's tarballs with real ones that hold the program and these members.
+mk_archives() {
+  local n m
+  mkdir -p "$C/pkg"
+  for m in "$CLI" "$@"; do echo "$m" >"$C/pkg/$m"; done
+  for n in $ASSETS; do
+    case $n in *.tar.gz) COPYFILE_DISABLE=1 tar -czf "$C/dist/$n" -C "$C/pkg" "$CLI" "$@" ;; esac
+  done
+  (cd "$C/dist" && shasum -a 256 $ASSETS >SHA256SUMS)
+}
+
+LICENCE_LINE='  license :cannot_represent'
+
+# publish and rerender decide by the archive's content
+for kind in arcanum arcanum-mcp; do
+  setup "publish_licence_$kind" "$kind"
+  mk_archives LICENSE
+  run_pub publish "$CLI" "$VER" dist
+  expect_ok
+  [ "$(origin_show "Formula/$CLI.rb" | sed -n 5p)" = "$LICENCE_LINE" ] || bad "no licence line after the version"
+  [ "$(origin_show "Formula/$CLI.rb" | grep -c license)" = 1 ] || bad "licence line not exactly once"
+  origin_show "bucket/$CLI.json" | grep -q license && bad "scoop manifest names a licence"
+  check_pushed_render
+  tap_at_origin
+  end_case
+
+  setup "publish_no_licence_$kind" "$kind"
+  mk_archives
+  run_pub publish "$CLI" "$VER" dist
+  expect_ok
+  origin_show "Formula/$CLI.rb" | grep -q license && bad "licence line without LICENSE in the archive"
+  end_case
+done
+
+# a file that only looks like it is not the licence
+setup publish_licence_other_name arcanum
+mk_archives LICENSE.txt
+run_pub publish arcanum 0.2.0 dist
+expect_ok
+origin_show Formula/arcanum.rb | grep -q license && bad "licence line without LICENSE in the archive"
+end_case
+
+setup rerender_licence arcanum
+mk_archives LICENSE
+mk_fake published none normal
+run_pub rerender arcanum 0.2.0 dist
+expect_ok
+origin_show Formula/arcanum.rb | grep -qxF "$LICENCE_LINE" || bad "no licence line"
+end_case
+
+# rune names its licence whatever the archive holds, once
+setup publish_licence_rune rune
+mk_archives LICENSE
+run_pub publish rune 0.1.7 dist
+expect_ok
+[ "$(origin_show Formula/rune.rb | grep -c license)" = 1 ] || bad "licence line not exactly once"
+end_case
+
 # ------------------------------------------------------------------ arcanum-mcp next to arcanum
 
 # Publishing arcanum-mcp leaves the files of arcanum alone, at the same version too.
