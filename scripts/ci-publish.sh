@@ -1,7 +1,7 @@
 #!/bin/bash
 # Publish a CLI release to the tap from CI.
 #
-#   ci-publish.sh <arcanum|rune> <version> <dist-dir>
+#   ci-publish.sh <arcanum|arcanum-mcp|rune> <version> <dist-dir>
 #
 # Run it from a fresh, unauthenticated clone of the tap (the caller clones the public repo over https).
 # Environment: GH_TOKEN, the tap token (contents write on arcanumruna/homebrew-tap). Required, never printed,
@@ -20,7 +20,7 @@ die() {
   exit 1
 }
 
-[ $# -eq 3 ] || die "usage: ci-publish.sh <arcanum|rune> <version> <dist-dir>"
+[ $# -eq 3 ] || die "usage: ci-publish.sh <arcanum|arcanum-mcp|rune> <version> <dist-dir>"
 cli=$1 ver=$2 dist=$3
 [ -n "${GH_TOKEN:-}" ] || die "GH_TOKEN is not set"
 
