@@ -1,0 +1,12 @@
+{
+    "version": "0.1.0",
+    "description": "MCP server that lets an AI agent operate Arcanum",
+    "homepage": "https://github.com/arcanumruna/homebrew-tap",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/arcanumruna/homebrew-tap/releases/download/arcanum-mcp-v0.1.0/arcanum-mcp-0.1.0-windows-amd64.zip",
+            "hash": "b68d7844ed38a46aef9fdb7658094a0957b75f5a0b245c2cf8ba48b061ad85cc"
+        }
+    },
+    "bin": "arcanum-mcp.exe"
+}

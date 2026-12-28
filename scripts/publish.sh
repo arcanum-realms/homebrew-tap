@@ -1,15 +1,17 @@
 #!/bin/bash
 # Publish a CLI release to this tap and regenerate its formula (and Scoop manifest).
 #
-#   publish.sh render formula <arcanum|rune> <version> <SHA256SUMS>
-#   publish.sh render scoop <arcanum|rune> <version> <SHA256SUMS>
+#   publish.sh render formula <arcanum|arcanum-mcp|rune> <version> <SHA256SUMS>
+#   publish.sh render scoop <arcanum|arcanum-mcp|rune> <version> <SHA256SUMS>
 #   publish.sh render allowlist rune <version> <SHA256SUMS>
-#   publish.sh publish  <arcanum|rune> <version> <dist-dir>
-#   publish.sh rerender <arcanum|rune> <version> <dist-dir>
+#   publish.sh publish  <arcanum|arcanum-mcp|rune> <version> <dist-dir>
+#   publish.sh rerender <arcanum|arcanum-mcp|rune> <version> <dist-dir>
 #
 # Exit 0 on success; 1 on a refusal, with exactly one stderr line "publish: <reason>".
 # RUNE_RELEASE_WITHOUT_WINDOWS=<version>: publish exactly this rune version without a Windows zip. bucket/rune.json is then
 # neither rendered nor removed: it keeps pointing at the last release that has one.
+# The arcanum and arcanum-mcp formulas name a licence only when the release ships one: the linux-amd64 archive beside
+# SHA256SUMS holds LICENSE. Releases from before the licence render as they did.
 # bash 3.2 compatible (macOS).
 set -euo pipefail
 
@@ -37,7 +39,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 check_cli() {
   case $1 in
-    arcanum | rune) ;;
+    arcanum | arcanum-mcp | rune) ;;
     *) die "unknown cli $1" ;;
   esac
 }
@@ -66,7 +68,7 @@ require_assets() {
   local cli=$1 ver=$2 sums=$3 p
   [ -f "$sums" ] || die "missing SHA256SUMS"
   case $cli in
-    arcanum)
+    arcanum | arcanum-mcp)
       for p in darwin-amd64 darwin-arm64 linux-amd64 linux-arm64; do
         need_asset "$sums" "$cli-$ver-$p.tar.gz"
       done
@@ -85,6 +87,11 @@ require_assets() {
   esac
 }
 
+# ships_licence <archive>: does it exist and hold LICENSE? grep reads the whole list, so tar never gets a broken pipe.
+ships_licence() {
+  [ -f "$1" ] && tar -tzf "$1" 2>/dev/null | grep -x LICENSE >/dev/null
+}
+
 # ---------------------------------------------------------------- rendering
 
 render_formula() {
@@ -100,6 +107,10 @@ render_formula() {
       cls=Arcanum
       desc="Platform CLI for Arcanum: auth, projects, config and services"
       ;;
+    arcanum-mcp)
+      cls=ArcanumMcp
+      desc="MCP server that lets an AI agent operate Arcanum"
+      ;;
     rune)
       cls=Rune
       desc="Command-line client for Rune: QL console, schemas, catalog and security"
@@ -112,7 +123,7 @@ class $cls < Formula
   homepage "$HOMEPAGE"
   version "$ver"
 EOF
-  if [ "$cli" = rune ]; then
+  if [ "$cli" = rune ] || ships_licence "$(dirname "$sums")/$cli-$ver-linux-amd64.tar.gz"; then
     echo '  license :cannot_represent'
   fi
   echo
@@ -184,10 +195,10 @@ EOF
 EOF
   fi
   echo
-  if [ "$cli" = arcanum ]; then
-    cat <<'EOF'
+  if [ "$cli" != rune ]; then
+    cat <<EOF
   test do
-    assert_match "arcanum #{version}", shell_output("#{bin}/arcanum --version")
+    assert_match "$cli #{version}", shell_output("#{bin}/$cli --version")
   end
 end
 EOF
@@ -208,6 +219,7 @@ render_scoop() {
   local h desc
   case $cli in
     arcanum) desc="Platform CLI for Arcanum: auth, projects, config and services" ;;
+    arcanum-mcp) desc="MCP server that lets an AI agent operate Arcanum" ;;
     rune) desc="Rune CLI: Rune QL, catalog and namespace tools" ;;
   esac
   h=$(sha_of "$sums" "$cli-$ver-windows-amd64.zip")
@@ -276,8 +288,8 @@ render_all() {
 }
 
 managed_paths() {
-  if [ "$1" = arcanum ]; then
-    echo "Formula/arcanum.rb bucket/arcanum.json"
+  if [ "$1" != rune ]; then
+    echo "Formula/$1.rb bucket/$1.json"
   elif [ -n "$NO_WINDOWS" ]; then
     echo "Formula/rune.rb $ALLOWLIST_PATH"
   else
@@ -447,7 +459,7 @@ commit_render() {
     tap_git commit -q -m "$subject" || die "cannot commit"
   fi
   if ! tap_git push -q origin main >/dev/null 2>&1; then
-    # Two releases (arcanum and rune) may race on main: if origin moved, replay our one commit on top of it once,
+    # Two releases (of different CLIs) may race on main: if origin moved, replay our one commit on top of it once,
     # but only if the managed paths still render exactly as intended (they do not overlap between the CLIs).
     if tap_git fetch -q origin >/dev/null 2>&1 &&
       [ "$(tap_git rev-parse HEAD~1)" != "$(tap_git rev-parse origin/main)" ] &&

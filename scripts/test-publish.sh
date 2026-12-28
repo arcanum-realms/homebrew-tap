@@ -19,6 +19,7 @@ unset RUNE_RELEASE_WITHOUT_WINDOWS
 GHR=arcanumruna/homebrew-tap
 TRAILER_LINE="Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ARC_ASSETS="arcanum-0.2.0-darwin-amd64.tar.gz arcanum-0.2.0-darwin-arm64.tar.gz arcanum-0.2.0-linux-amd64.tar.gz arcanum-0.2.0-linux-arm64.tar.gz arcanum-0.2.0-windows-amd64.zip"
+MCP_ASSETS="arcanum-mcp-0.1.0-darwin-amd64.tar.gz arcanum-mcp-0.1.0-darwin-arm64.tar.gz arcanum-mcp-0.1.0-linux-amd64.tar.gz arcanum-mcp-0.1.0-linux-arm64.tar.gz arcanum-mcp-0.1.0-windows-amd64.zip"
 RUNE_ASSETS="rune-0.1.7-darwin-amd64.tar.gz rune-0.1.7-darwin-arm64.tar.gz rune-0.1.7-linux-amd64.tar.gz rune-0.1.7-linux-arm64.tar.gz rune-0.1.7-windows-amd64.zip"
 RUNE_X86_ASSETS="rune-0.1.7-darwin-amd64.tar.gz rune-0.1.7-linux-amd64.tar.gz rune-0.1.7-linux-arm64.tar.gz rune-0.1.7-windows-amd64.zip"
 
@@ -209,11 +210,12 @@ mk_fake() {
   echo "$C/dist" >"$C/fake/dist"
 }
 
-# setup <case> <arcanum|rune|rune-x86only>
+# setup <case> <arcanum|arcanum-mcp|rune|rune-x86only>
 setup() {
   begin_case "$1"
   case $2 in
     arcanum) CLI=arcanum VER=0.2.0 ASSETS=$ARC_ASSETS ;;
+    arcanum-mcp) CLI=arcanum-mcp VER=0.1.0 ASSETS=$MCP_ASSETS ;;
     rune) CLI=rune VER=0.1.7 ASSETS=$RUNE_ASSETS ;;
     rune-x86only) CLI=rune VER=0.1.7 ASSETS=$RUNE_X86_ASSETS ;;
     rune-nowin) CLI=rune VER=0.1.7 ASSETS=${RUNE_ASSETS% rune-0.1.7-windows-amd64.zip} ;;
@@ -322,6 +324,35 @@ for v in v0.2.0 0.2 0.2.0-rc1; do
   end_case
 done
 
+case_render render_arcanum_mcp arcanum-mcp.rb formula arcanum-mcp 0.1.0 "$TD/arcanum-mcp-SHA256SUMS"
+case_render render_scoop_arcanum_mcp arcanum-mcp.json scoop arcanum-mcp 0.1.0 "$TD/arcanum-mcp-SHA256SUMS"
+
+begin_case render_allowlist_arcanum_mcp
+run_pub render allowlist arcanum-mcp 0.1.0 "$TD/arcanum-mcp-SHA256SUMS"
+expect_ok
+[ ! -s "$C/out" ] || bad "allowlist output not empty"
+end_case
+
+# all five assets are required
+for a in darwin-amd64.tar.gz darwin-arm64.tar.gz linux-amd64.tar.gz linux-arm64.tar.gz windows-amd64.zip; do
+  begin_case "render_arcanum_mcp_missing_$a"
+  grep -v "arcanum-mcp-0.1.0-$a" "$TD/arcanum-mcp-SHA256SUMS" >"$C/sums"
+  run_pub render formula arcanum-mcp 0.1.0 sums
+  expect_refusal "missing arcanum-mcp-0.1.0-$a"
+  end_case
+done
+
+# "arcanum-mcp" starts with "arcanum-": neither name may take the other's assets
+begin_case render_arcanum_refuses_mcp_assets
+run_pub render formula arcanum 0.1.0 "$TD/arcanum-mcp-SHA256SUMS"
+expect_refusal "missing arcanum-0.1.0-darwin-amd64.tar.gz"
+end_case
+
+begin_case render_mcp_refuses_arcanum_assets
+run_pub render formula arcanum-mcp 0.2.0 "$TD/arcanum-SHA256SUMS"
+expect_refusal "missing arcanum-mcp-0.2.0-darwin-amd64.tar.gz"
+end_case
+
 # ------------------------------------------------------------------ publish: happy
 
 case_publish_happy() { # <case> <kind>
@@ -341,6 +372,7 @@ $(LOG_EDIT)"
 }
 
 case_publish_happy publish_happy_arcanum arcanum
+case_publish_happy publish_happy_arcanum_mcp arcanum-mcp
 case_publish_happy publish_happy_rune rune
 case_publish_happy publish_happy_rune_x86only rune-x86only
 
@@ -629,6 +661,93 @@ expect_refusal "release arcanum-v0.2.0 does not exist"
 expect_log "$(LOG_VIEW)"
 end_case
 
+# ------------------------------------------------------------------ licence line
+
+# mk_archives <member...>: replace the dist's tarballs with real ones that hold the program and these members.
+mk_archives() {
+  local n m
+  mkdir -p "$C/pkg"
+  for m in "$CLI" "$@"; do echo "$m" >"$C/pkg/$m"; done
+  for n in $ASSETS; do
+    case $n in *.tar.gz) COPYFILE_DISABLE=1 tar -czf "$C/dist/$n" -C "$C/pkg" "$CLI" "$@" ;; esac
+  done
+  (cd "$C/dist" && shasum -a 256 $ASSETS >SHA256SUMS)
+}
+
+LICENCE_LINE='  license :cannot_represent'
+
+# publish and rerender decide by the archive's content
+for kind in arcanum arcanum-mcp; do
+  setup "publish_licence_$kind" "$kind"
+  mk_archives LICENSE
+  run_pub publish "$CLI" "$VER" dist
+  expect_ok
+  [ "$(origin_show "Formula/$CLI.rb" | sed -n 5p)" = "$LICENCE_LINE" ] || bad "no licence line after the version"
+  [ "$(origin_show "Formula/$CLI.rb" | grep -c license)" = 1 ] || bad "licence line not exactly once"
+  origin_show "bucket/$CLI.json" | grep -q license && bad "scoop manifest names a licence"
+  check_pushed_render
+  tap_at_origin
+  end_case
+
+  setup "publish_no_licence_$kind" "$kind"
+  mk_archives
+  run_pub publish "$CLI" "$VER" dist
+  expect_ok
+  origin_show "Formula/$CLI.rb" | grep -q license && bad "licence line without LICENSE in the archive"
+  end_case
+done
+
+# a file that only looks like it is not the licence
+setup publish_licence_other_name arcanum
+mk_archives LICENSE.txt
+run_pub publish arcanum 0.2.0 dist
+expect_ok
+origin_show Formula/arcanum.rb | grep -q license && bad "licence line without LICENSE in the archive"
+end_case
+
+setup rerender_licence arcanum
+mk_archives LICENSE
+mk_fake published none normal
+run_pub rerender arcanum 0.2.0 dist
+expect_ok
+origin_show Formula/arcanum.rb | grep -qxF "$LICENCE_LINE" || bad "no licence line"
+end_case
+
+# rune names its licence whatever the archive holds, once
+setup publish_licence_rune rune
+mk_archives LICENSE
+run_pub publish rune 0.1.7 dist
+expect_ok
+[ "$(origin_show Formula/rune.rb | grep -c license)" = 1 ] || bad "licence line not exactly once"
+end_case
+
+# ------------------------------------------------------------------ arcanum-mcp next to arcanum
+
+# Publishing arcanum-mcp leaves the files of arcanum alone, at the same version too.
+setup publish_arcanum_mcp_keeps_arcanum arcanum-mcp
+mkdir -p "$C/tap/Formula" "$C/tap/bucket"
+echo keep >"$C/tap/Formula/arcanum.rb"
+echo '{}' >"$C/tap/bucket/arcanum.json"
+tap_commit "arcanum 0.1.0"
+run_pub publish arcanum-mcp 0.1.0 dist
+expect_ok
+[ "$(origin_show Formula/arcanum.rb)" = keep ] || bad "Formula/arcanum.rb changed"
+[ "$(origin_show bucket/arcanum.json)" = '{}' ] || bad "bucket/arcanum.json changed"
+[ "$(git -C "$C/origin.git" diff --name-only main~1 main | tr '\n' ' ')" = "Formula/arcanum-mcp.rb bucket/arcanum-mcp.json " ] || bad "unexpected files in the commit"
+grep -q "^release create arcanum-mcp-v0.1.0 " "$C/fake/log" || bad "release tag"
+check_pushed_render
+end_case
+
+setup rerender_arcanum_mcp arcanum-mcp
+mk_fake published none normal
+run_pub rerender arcanum-mcp 0.1.0 dist
+expect_ok
+expect_log "$(LOG_VIEW)"
+[ "$(origin_subject)" = "arcanum-mcp 0.1.0: formula update" ] || bad "origin commit subject"
+check_pushed_render
+tap_at_origin
+end_case
+
 # ------------------------------------------------------------------ publish: rune without Windows
 
 # seed_old_scoop [<digest>]: the tap at rune 0.1.6 with its manifest, and that release published on the fake.
@@ -688,6 +807,13 @@ end_case
 setup publish_no_windows_arcanum arcanum
 seed_old_scoop
 run_nowin 0.2.0 publish arcanum 0.2.0 dist
+expect_refusal "RUNE_RELEASE_WITHOUT_WINDOWS is only for rune"
+expect_no_gh
+end_case
+
+setup publish_no_windows_arcanum_mcp arcanum-mcp
+seed_old_scoop
+run_nowin 0.1.0 publish arcanum-mcp 0.1.0 dist
 expect_refusal "RUNE_RELEASE_WITHOUT_WINDOWS is only for rune"
 expect_no_gh
 end_case
